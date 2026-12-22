@@ -18,6 +18,13 @@ final class CookieStore implements StoreInterface
     public const KEY_CHUNKING_THRESHOLD = 2048;
     public const KEY_SEPARATOR = '_';
     public const VAL_CRYPTO_ALGO = 'aes-128-gcm';
+    public const VAL_CRYPTO_ALGO_V2 = 'aes-256-gcm';
+    public const VAL_CRYPTO_KEY_LENGTH = 32;
+    public const VAL_CRYPTO_TAG_LENGTH_BYTES = 16;
+    public const VAL_CRYPTO_VERSION = 2;
+
+    private const KEY_DERIVATION_ALGO = 'sha256';
+    private const KEY_DERIVATION_INFO = 'auth0-php-cookie-encryption';
 
     /**
      * Instance of SdkConfiguration, for shared configuration across classes.
@@ -425,12 +432,15 @@ final class CookieStore implements StoreInterface
         }
 
         $secret = $this->configuration->getCookieSecret();
-        $ivLen = $options['ivLen'] ?? openssl_cipher_iv_length(self::VAL_CRYPTO_ALGO);
+        $algo = self::VAL_CRYPTO_ALGO_V2;
+        $ivLen = $options['ivLen'] ?? openssl_cipher_iv_length($algo);
         $tag = null;
 
         if ($secret === null) {
             throw \Auth0\SDK\Exception\ConfigurationException::requiresCookieSecret();
         }
+
+        $key = self::deriveKey($secret);
 
         if (! is_int($ivLen)) {
             return '';
@@ -448,8 +458,8 @@ final class CookieStore implements StoreInterface
             return '';
         }
 
-        // Encrypt the PHP array.
-        $encrypted = $options['encrypted'] ?? openssl_encrypt($data, self::VAL_CRYPTO_ALGO, $secret, 0, $iv, $tag);
+        // Encrypt the PHP array using the HKDF-derived key.
+        $encrypted = $options['encrypted'] ?? openssl_encrypt($data, $algo, $key, 0, $iv, $tag);
         $iv = $options['iv'] ?? $iv;
         $tag = $options['tag'] ?? $tag;
 
@@ -461,8 +471,8 @@ final class CookieStore implements StoreInterface
             return '';
         }
 
-        // Return a JSON encoded object containing the crypto tag and iv, and the encrypted data.
-        $encoded = $options['encoded2'] ?? json_encode(['tag' => base64_encode($tag), 'iv' => base64_encode($iv), 'data' => $encrypted]);
+        // Return a JSON encoded object containing the version, crypto tag, iv, and the encrypted data.
+        $encoded = $options['encoded2'] ?? json_encode(['v' => self::VAL_CRYPTO_VERSION, 'tag' => base64_encode($tag), 'iv' => base64_encode($iv), 'data' => $encrypted]);
 
         if (is_string($encoded)) {
             return rawurlencode($encoded);
@@ -510,7 +520,7 @@ final class CookieStore implements StoreInterface
         $stripped = stripslashes($decoded);
         $data = json_decode($stripped, true, 512);
 
-        /** @var array{iv?: int|string|null, tag?: int|string|null, data: string} $data */
+        /** @var array{v?: int, iv?: int|string|null, tag?: int|string|null, data: string} $data */
 
         if (! isset($data['iv']) || ! isset($data['tag']) || ! is_string($data['iv']) || ! is_string($data['tag'])) {
             return null;
@@ -519,19 +529,38 @@ final class CookieStore implements StoreInterface
         $iv = base64_decode($data['iv'], true);
         $tag = base64_decode($data['tag'], true);
 
-        if (! is_string($iv) || ! is_string($tag)) {
+        // CVE-2025-47275: OpenSSL accepts a shortened GCM tag, which makes it feasible to brute force.
+        if (! is_string($iv) || ! is_string($tag) || strlen($tag) !== self::VAL_CRYPTO_TAG_LENGTH_BYTES) {
             return null;
         }
 
-        $data = openssl_decrypt($data['data'], self::VAL_CRYPTO_ALGO, $secret, 0, $iv, $tag);
+        // Determine encryption scheme based on version marker.
+        if (isset($data['v']) && $data['v'] === self::VAL_CRYPTO_VERSION) {
+            // v2: aes-256-gcm with HKDF-derived key
+            $key = self::deriveKey($secret);
+            $decrypted = openssl_decrypt($data['data'], self::VAL_CRYPTO_ALGO_V2, $key, 0, $iv, $tag);
+        } else {
+            // fallback for pre-KDF cookies
+            $decrypted = openssl_decrypt($data['data'], self::VAL_CRYPTO_ALGO, $secret, 0, $iv, $tag);
+        }
 
-        if (! is_string($data)) {
+        if (! is_string($decrypted)) {
             return null;
         }
 
-        $data = json_decode($data, true);
+        $decrypted = json_decode($decrypted, true);
 
-        /** @var array<mixed> $data */
-        return $data;
+        return is_array($decrypted) ? $decrypted : null;
+    }
+
+    /**
+     * Derive an encryption key from the cookie secret using HKDF.
+     *
+     * @param string $secret The raw cookie secret.
+     */
+    private static function deriveKey(
+        string $secret
+    ): string {
+        return hash_hkdf(self::KEY_DERIVATION_ALGO, $secret, self::VAL_CRYPTO_KEY_LENGTH, self::KEY_DERIVATION_INFO);
     }
 }

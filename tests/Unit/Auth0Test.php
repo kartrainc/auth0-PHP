@@ -396,7 +396,7 @@ test('decode() throws an exception when `org_id` does not match `organization` c
 })->throws(\Auth0\SDK\Exception\InvalidTokenException::class);
 
 test('decode() can be used with access tokens', function (): void {
-    $token = (new \Auth0\Tests\Utilities\TokenGenerator())->withHs256();
+    $token = (new \Auth0\Tests\Utilities\TokenGenerator())->withHs256([], '__test_client_secret__', [], \Auth0\Tests\Utilities\TokenGenerator::TOKEN_ACCESS);
 
     $auth0 = new \Auth0\SDK\Auth0($this->configuration + [
         'tokenAlgorithm' => 'HS256',
@@ -414,6 +414,65 @@ test('decode() can be used with access tokens', function (): void {
 
     expect($decoded->getAudience())->toContain('__test_client_id__');
 });
+
+test('decode() rejects ID tokens when validating as access tokens', function (): void {
+    $token = (new \Auth0\Tests\Utilities\TokenGenerator())->withHs256();
+
+    $auth0 = new \Auth0\SDK\Auth0($this->configuration + [
+        'tokenAlgorithm' => 'HS256',
+    ]);
+
+    $auth0->decode($token,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        \Auth0\SDK\Token::TYPE_TOKEN,
+    );
+})->throws(\Auth0\SDK\Exception\InvalidTokenException::class, \Auth0\SDK\Exception\InvalidTokenException::MSG_ID_TOKEN_USED_AS_ACCESS_TOKEN);
+
+test('decode() respects explicit audience for access tokens', function (): void {
+    $audience = 'https://api.example.com';
+    $token = (new \Auth0\Tests\Utilities\TokenGenerator())->withHs256(['aud' => $audience], '__test_client_secret__', [], \Auth0\Tests\Utilities\TokenGenerator::TOKEN_ACCESS);
+
+    $auth0 = new \Auth0\SDK\Auth0($this->configuration + [
+        'tokenAlgorithm' => 'HS256',
+        'audience' => [$audience],
+    ]);
+
+    $decoded = $auth0->decode($token,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        \Auth0\SDK\Token::TYPE_TOKEN,
+    );
+
+    expect($decoded->getAudience())->toEqual([$audience]);
+});
+
+test('decode() rejects a client id audience for access tokens when an audience is configured', function (): void {
+    $token = (new \Auth0\Tests\Utilities\TokenGenerator())->withHs256([], '__test_client_secret__', [], \Auth0\Tests\Utilities\TokenGenerator::TOKEN_ACCESS);
+
+    $auth0 = new \Auth0\SDK\Auth0($this->configuration + [
+        'tokenAlgorithm' => 'HS256',
+        'audience' => ['https://api.example.com'],
+    ]);
+
+    $auth0->decode($token,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        \Auth0\SDK\Token::TYPE_TOKEN,
+    );
+})->throws(\Auth0\SDK\Exception\InvalidTokenException::class);
 
 test('exchange() throws an exception if no code is present', function(): void {
     $auth0 = new \Auth0\SDK\Auth0($this->configuration);

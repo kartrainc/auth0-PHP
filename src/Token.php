@@ -109,7 +109,19 @@ final class Token implements TokenInterface
         $tokenNonce = $tokenNonce ?? null;
         $tokenMaxAge = $tokenMaxAge ?? $this->configuration->getTokenMaxAge() ?? null;
         $tokenLeeway = $tokenLeeway ?? $this->configuration->getTokenLeeway() ?? 60;
-        $tokenAudience[] = (string) $this->configuration->getClientId();
+
+        if ($this->type === self::TYPE_TOKEN) {
+            if ($this->parser->getClaim('nonce') !== null) {
+                throw \Auth0\SDK\Exception\InvalidTokenException::idTokenUsedAsAccessToken();
+            }
+
+            if ($tokenAudience === []) {
+                $tokenAudience[] = (string) $this->configuration->getClientId();
+            }
+        } else {
+            $tokenAudience[] = (string) $this->configuration->getClientId();
+        }
+
         $tokenAudience = array_unique($tokenAudience);
 
         $validator = $this->parser->validate();

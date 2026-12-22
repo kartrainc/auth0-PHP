@@ -12,6 +12,7 @@ final class InvalidTokenException extends \Exception implements Auth0Exception
     public const MSG_BAD_SEPARATORS = 'The JWT string must contain two dots';
     public const MSG_BAD_SIGNATURE = 'Cannot verify signature';
     public const MSG_BAD_SIGNATURE_MISSING_KID = 'Cannot verify signature: JWKS did not contain the key specified by the token';
+    public const MSG_ID_TOKEN_USED_AS_ACCESS_TOKEN = 'ID token cannot be validated as an access token (detected nonce claim)';
     public const MSG_BAD_SIGNATURE_INCOMPATIBLE_ALGORITHM = 'Cannot verify signature: Key uses an incompatible signing algorithm';
     public const MSG_REQUIRES_CLIENT_SECRET = 'Cannot verify signature: Client secret must be configured to verify HS256 signatures';
     public const MSG_REQUIRES_JWKS_URI = 'Cannot verify signature: JWKS uri was not configured properly';
@@ -207,6 +208,12 @@ final class InvalidTokenException extends \Exception implements Auth0Exception
         ?\Throwable $previous = null
     ): self {
         return new self(sprintf(self::MSG_MISMATCHED_ORG_ID_CLAIM, $expected, $found), 0, $previous);
+    }
+
+    public static function idTokenUsedAsAccessToken(
+        ?\Throwable $previous = null
+    ): self {
+        return new self(self::MSG_ID_TOKEN_USED_AS_ACCESS_TOKEN, 0, $previous);
     }
 
     public static function jsonError(
