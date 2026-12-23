@@ -21,9 +21,10 @@ class TokenGenerator
     protected static function getAccessTokenClaims(
         array $overrides
     ): array {
+        // Only ID tokens carry a nonce claim.
         $defaults = [
+            'iss' => 'https://domain.test/',
             'aud' => '__test_client_id__',
-            'nonce' => '__test_nonce__',
             'auth_time' => time() - 100,
             'exp' => time() + 1000,
             'iat' => time() - 1000,
@@ -94,18 +95,20 @@ class TokenGenerator
     public static function withHs256(
         array $claims = [],
         string $key = '__test_client_secret__',
-        $headers = []
+        $headers = [],
+        int $tokenType = self::TOKEN_ID
     ): string {
-        $claims = self::getIdTokenClaims($claims);
+        $claims = $tokenType === self::TOKEN_ACCESS ? self::getAccessTokenClaims($claims) : self::getIdTokenClaims($claims);
         return JWT::encode($claims, $key, 'HS256', null, $headers + ['alg' => 'HS256']);
     }
 
     public static function withRs256(
         array $claims = [],
         ?string $privateKey = null,
-        $headers = []
+        $headers = [],
+        int $tokenType = self::TOKEN_ID
     ): string {
-        $claims = self::getIdTokenClaims($claims);
+        $claims = $tokenType === self::TOKEN_ACCESS ? self::getAccessTokenClaims($claims) : self::getIdTokenClaims($claims);
 
         if ($privateKey === null) {
             $rsaKeyPair = self::generateRsaKeyPair();
@@ -147,13 +150,13 @@ class TokenGenerator
         if ($algorithm === self::ALG_RS256) {
             $keys = self::generateRsaKeyPair();
             $headers = array_merge(['kid' => '__test_kid__'], $headers);
-            $token = self::withRs256($claims, $keys['private'], $headers);
+            $token = self::withRs256($claims, $keys['private'], $headers, $tokenType);
             $keys['cert'] = trim(mb_substr($keys['cert'], strpos($keys['cert'], "\n")+1));
             $keys['cert'] = str_replace("\n", '', mb_substr($keys['cert'], 0, strrpos($keys['cert'], "\n")));
         }
 
         if ($algorithm === self::ALG_HS256) {
-            $token = self::withHs256($claims, '__test_client_secret__', $headers);
+            $token = self::withHs256($claims, '__test_client_secret__', $headers, $tokenType);
         }
 
         [$headers, $claims, $signature] = explode('.', $token);

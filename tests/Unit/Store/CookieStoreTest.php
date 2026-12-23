@@ -264,3 +264,38 @@ test('encrypt() returns nothing with invalid crypto properties', function(): voi
     $this->store->setEncrypted(false);
     expect($this->store->encrypt($state, ['encoded1' => false]))->toEqual('');
 });
+
+it('decrypts legacy cookies via fallback (aes-128-gcm, raw key, no version marker)', function(array $state): void {
+    $_COOKIE[$this->store->getNamespace() . '_0'] = MockCrypto::legacyCookieCompatibleEncrypt($this->cookieSecret, [$this->exampleKey => $state]);
+
+    $this->store->getState();
+
+    expect($this->store->get($this->exampleKey))->toEqual($state);
+})->with(['mocked state' => [
+    fn() => MockDataset::state()
+]]);
+
+it('upgrades legacy cookies to v2 on the next setState()', function(): void {
+    $cookieName = $this->store->getNamespace() . '_0';
+    $_COOKIE[$cookieName] = MockCrypto::legacyCookieCompatibleEncrypt($this->cookieSecret, [$this->exampleKey => 'test-value']);
+
+    $this->store->getState();
+    $this->store->setState(true);
+
+    $decoded = json_decode(rawurldecode($_COOKIE[$cookieName]), true);
+    expect($decoded['v'] ?? null)->toEqual(CookieStore::VAL_CRYPTO_VERSION);
+
+    $this->store->getState();
+    expect($this->store->get($this->exampleKey))->toEqual('test-value');
+});
+
+it('rejects a cookie whose authentication tag is not 16 bytes', function(string $method, int $length): void {
+    $cookie = MockCrypto::$method($this->cookieSecret, [$this->exampleKey => 'test-value']);
+    expect($this->store->decrypt($cookie))->toEqual([$this->exampleKey => 'test-value']);
+
+    // The bytes that remain are the genuine ones, so only the length check can refuse them.
+    $data = json_decode(rawurldecode($cookie), true);
+    $data['tag'] = base64_encode(substr(base64_decode($data['tag'], true), 0, $length));
+
+    expect($this->store->decrypt(rawurlencode(json_encode($data))))->toBeNull();
+})->with(['cookieCompatibleEncrypt', 'legacyCookieCompatibleEncrypt'])->with([0, 1, 4, 8, 12, 15]);
